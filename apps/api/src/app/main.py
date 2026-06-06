@@ -22,6 +22,7 @@ import app.modules.pos_integrations.models  # noqa: F401
 import app.modules.recipes.models  # noqa: F401
 import app.modules.suppliers.models  # noqa: F401
 import app.modules.users.models  # noqa: F401
+import app.modules.waitlist.models  # noqa: F401
 import app.modules.weather.models  # noqa: F401
 from app.config import get_settings
 from app.database import check_database_connection

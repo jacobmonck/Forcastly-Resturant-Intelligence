@@ -21,3 +21,31 @@ def test_hash_ip_handles_none_as_unknown():
     # None is documented as equivalent to the literal "unknown" sentinel —
     # pin that so the contract doesn't silently change.
     assert hash_ip(None) == hash_ip("unknown")
+
+
+import uuid
+
+from app.modules.waitlist.models import WaitlistEntry
+
+
+def test_waitlist_entry_has_required_fields(db):
+    entry = WaitlistEntry(
+        email="ada@example.com",
+        source="hero",
+        referrer=None,
+        user_agent=None,
+        ip_hash="x" * 64,
+    )
+    db.add(entry)
+    db.flush()
+    assert isinstance(entry.id, uuid.UUID)
+    assert entry.created_at is not None
+    assert entry.email == "ada@example.com"
+
+
+def test_waitlist_entry_unique_on_email(db):
+    db.add(WaitlistEntry(email="dup@example.com", ip_hash="x" * 64))
+    db.flush()
+    db.add(WaitlistEntry(email="dup@example.com", ip_hash="y" * 64))
+    with pytest.raises(Exception):
+        db.flush()
