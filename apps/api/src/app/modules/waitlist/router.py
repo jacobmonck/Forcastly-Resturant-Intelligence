@@ -48,9 +48,13 @@ def join_waitlist(
     # Read attribution data from the server-trusted side. The client
     # cannot smuggle these in the body — Pydantic only sees `email`,
     # `source`, `company_phone` from the schema; anything else is
-    # silently dropped by pydantic-settings BaseModel.
-    referrer = request.headers.get("referer") or request.headers.get("referrer")
-    user_agent = request.headers.get("user-agent")
+    # silently dropped by Pydantic's BaseModel.
+    referrer = (
+        request.headers.get("referer")
+        or request.headers.get("referrer")
+        or None
+    )
+    user_agent = request.headers.get("user-agent") or None
 
     # Race-handle: WaitlistService.join is SELECT-then-INSERT; two
     # concurrent requests with the same new email can both pass the

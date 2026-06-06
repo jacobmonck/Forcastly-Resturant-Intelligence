@@ -232,8 +232,6 @@ def test_post_waitlist_handles_concurrent_duplicate(client, db, monkeypatch):
     # must catch it.
     from app.modules.waitlist import service as waitlist_service
 
-    original_join = waitlist_service.WaitlistService.join
-
     def racing_join(self, **kwargs):
         # Force the duplicate-insert path: skip the lookup, just add.
         if kwargs.get("honeypot") is not None:
