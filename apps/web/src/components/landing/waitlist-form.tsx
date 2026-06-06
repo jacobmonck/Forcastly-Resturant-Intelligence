@@ -60,7 +60,7 @@ export function WaitlistForm({ source, tone = "light" }: WaitlistFormProps) {
             : "rounded-md bg-emerald-50 p-4 text-sm text-emerald-900"
         }
       >
-        <strong className="font-semibold">You're on the list.</strong> We'll be
+        <strong className="font-semibold">You&apos;re on the list.</strong> We&apos;ll be
         in touch as the next onboarding wave opens.
       </div>
     );

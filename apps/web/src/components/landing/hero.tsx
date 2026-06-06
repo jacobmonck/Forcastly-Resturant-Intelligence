@@ -15,7 +15,7 @@ export function Hero() {
           <p className="mt-5 max-w-xl text-base text-slate-600 md:text-lg">
             Three forecasting models race on your sales data. The most
             accurate one ships — and it retrains itself when the world
-            changes. Built for restaurant groups that can't afford to
+            changes. Built for restaurant groups that can&apos;t afford to
             over-prep or run out.
           </p>
           <div className="mt-7">

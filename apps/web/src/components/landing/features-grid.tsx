@@ -33,7 +33,7 @@ export function FeaturesGrid() {
       <div className="mx-auto max-w-6xl px-6 py-20">
         <div className="mb-12 text-center">
           <h2 className="text-3xl font-bold tracking-tight text-slate-900">
-            What's inside
+            What&apos;s inside
           </h2>
         </div>
         <div className="grid gap-6 md:grid-cols-2">

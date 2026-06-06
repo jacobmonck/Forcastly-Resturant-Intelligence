@@ -6,8 +6,8 @@ export function ProblemSection() {
           Most forecasting tools were built for retail. Not for restaurants.
         </h2>
         <p className="mt-5 text-base leading-relaxed text-slate-600 md:text-lg">
-          Generic demand models can predict shampoo sales. They can't
-          predict the night your patio fills up or a special gets 86'd.
+          Generic demand models can predict shampoo sales. They can&apos;t
+          predict the night your patio fills up or a special gets 86&apos;d.
           We train a forecast model for every menu, every location — and
           we never stop training.
         </p>

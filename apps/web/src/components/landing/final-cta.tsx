@@ -9,7 +9,7 @@ export function FinalCta() {
             Get on the list.
           </h2>
           <p className="mx-auto mt-4 max-w-xl text-base text-slate-300">
-            We're onboarding restaurant groups in waves. Early access ships
+            We&apos;re onboarding restaurant groups in waves. Early access ships
             with white-glove setup.
           </p>
           <div className="mt-8 flex justify-center">
