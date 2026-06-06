@@ -1,8 +1,12 @@
 """Unit + integration tests for the waitlist module."""
 from __future__ import annotations
 
-import pytest
+import uuid
 
+import pytest
+from sqlalchemy.exc import IntegrityError
+
+from app.modules.waitlist.models import WaitlistEntry
 from app.modules.waitlist.service import hash_ip
 
 
@@ -21,11 +25,6 @@ def test_hash_ip_handles_none_as_unknown():
     # None is documented as equivalent to the literal "unknown" sentinel —
     # pin that so the contract doesn't silently change.
     assert hash_ip(None) == hash_ip("unknown")
-
-
-import uuid
-
-from app.modules.waitlist.models import WaitlistEntry
 
 
 def test_waitlist_entry_has_required_fields(db):
@@ -47,5 +46,5 @@ def test_waitlist_entry_unique_on_email(db):
     db.add(WaitlistEntry(email="dup@example.com", ip_hash="x" * 64))
     db.flush()
     db.add(WaitlistEntry(email="dup@example.com", ip_hash="y" * 64))
-    with pytest.raises(Exception):
+    with pytest.raises(IntegrityError):
         db.flush()

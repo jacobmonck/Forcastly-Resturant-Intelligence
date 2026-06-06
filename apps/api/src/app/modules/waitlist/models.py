@@ -29,7 +29,7 @@ class WaitlistEntry(Base):
     )
     # Always lowercased + trimmed before insert. 254 = RFC 5321 max email length.
     email: Mapped[str] = mapped_column(
-        String(254), nullable=False, unique=True, index=True
+        String(254), nullable=False, unique=True
     )
     # Which form produced the submission — "hero" or "final_cta". Null is
     # tolerated for forward-compat (e.g., a future "join" page elsewhere).
