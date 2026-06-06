@@ -89,6 +89,8 @@ def test_join_is_idempotent_on_duplicate_email(db):
     assert second.id == first.id
     # The first source wins; we never overwrite.
     assert second.source == "hero"
+    # And no second row was written.
+    assert db.query(WaitlistEntry).count() == 1
 
 
 def test_join_silently_drops_honeypot(db):
@@ -116,5 +118,5 @@ def test_join_truncates_long_referrer_and_user_agent(db):
     )
     db.flush()
     assert entry is not None
-    assert len(entry.referrer) <= 1024
-    assert len(entry.user_agent) <= 512
+    assert len(entry.referrer) == 1024
+    assert len(entry.user_agent) == 512

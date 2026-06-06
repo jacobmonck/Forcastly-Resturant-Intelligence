@@ -64,11 +64,20 @@ class WaitlistService:
         ip_address: str | None,
         honeypot: str | None,
     ) -> WaitlistEntry | None:
-        """Insert a waitlist entry. Returns the row or None on no-op."""
+        """Insert a waitlist entry. Returns the row or None on no-op.
+
+        Race-condition contract: this method does NOT flush — the caller
+        commits at the end of the request. Two concurrent requests with the
+        same new email can both pass the existence check; the second's
+        commit will raise ``sqlalchemy.exc.IntegrityError`` from the unique
+        constraint on ``waitlist_entries.email``. Callers MUST catch that,
+        roll back, and re-query for the racing row — then still respond 200
+        so the endpoint stays anti-enumeration-safe.
+        """
 
         # Honeypot: silently drop. Don't even hash the IP — the row never
         # touches the DB so abuse-signal data isn't useful here.
-        if honeypot:
+        if honeypot is not None:
             return None
 
         normalized = _normalize_email(email)
