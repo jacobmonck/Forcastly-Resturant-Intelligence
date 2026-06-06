@@ -119,6 +119,12 @@ def create_app() -> FastAPI:
     # contains `{business_id}`) checks the caller has membership.
     app.include_router(auth_router, prefix=prefix)
 
+    from app.modules.waitlist.router import router as waitlist_router
+
+    # Public — same reasoning as auth_router. The marketing page hits
+    # this endpoint before the visitor has any session.
+    app.include_router(waitlist_router, prefix=prefix)
+
     protected = [Depends(require_business_access)]
     app.include_router(business_router, prefix=prefix, dependencies=protected)
     app.include_router(location_router, prefix=prefix, dependencies=protected)
