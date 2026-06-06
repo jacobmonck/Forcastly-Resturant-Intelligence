@@ -1,11 +1,6 @@
 """Unit + integration tests for the waitlist module."""
 from __future__ import annotations
 
-import os
-
-# Make sure tests see a known salt before importing the service module.
-os.environ.setdefault("WAITLIST_IP_SALT", "test-salt-do-not-use-in-prod")
-
 import pytest
 
 from app.modules.waitlist.service import hash_ip
@@ -23,3 +18,6 @@ def test_hash_ip_handles_none_as_unknown():
     # Caller passes through `request.client.host` which may be None.
     assert hash_ip(None) == hash_ip(None)
     assert hash_ip(None) != hash_ip("203.0.113.4")
+    # None is documented as equivalent to the literal "unknown" sentinel —
+    # pin that so the contract doesn't silently change.
+    assert hash_ip(None) == hash_ip("unknown")

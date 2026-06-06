@@ -13,8 +13,9 @@ from sqlalchemy.pool import StaticPool
 os.environ.setdefault("FORECAST_ENGINE", "test_mock")
 os.environ.setdefault("APP_ENV", "test")
 os.environ.setdefault("DATABASE_URL", "sqlite:///:memory:")
-os.environ.setdefault("REDIS_URL", "redis://localhost:6379/15")
 os.environ.setdefault("EMAIL_PROVIDER", "fake")
+os.environ.setdefault("REDIS_URL", "redis://localhost:6379/15")
+os.environ.setdefault("WAITLIST_IP_SALT", "test-salt-do-not-use-in-prod")
 
 from app.database import Base, get_db
 from app.dependencies import get_current_user, require_business_access
