@@ -1,0 +1,34 @@
+# Python (apps/api)
+**/__pycache__/
+**/*.pyc
+**/.venv/
+**/.pytest_cache/
+**/.mypy_cache/
+**/.ruff_cache/
+**/htmlcov/
+**/.coverage
+
+# Node (apps/web)
+**/node_modules/
+**/.next/
+**/out/
+**/coverage/
+**/playwright-report/
+**/test-results/
+**/.turbo/
+
+# Env
+**/.env
+**/.env.local
+**/.env.*.local
+
+# Editor / OS
+.DS_Store
+.vscode/
+.idea/
+
+# Superpowers brainstorming mockups
+.superpowers/
+
+# Claude Code local settings
+.claude/settings.local.json

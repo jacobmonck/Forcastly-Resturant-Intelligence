@@ -1,0 +1,168 @@
+# Runs the Playwright E2E suite against the full docker-compose stack.
+#
+# Strategy:
+#   1. Bring up Postgres + Redis + SeaweedFS + api + worker (the web
+#      container is left out — we run a dedicated ``pnpm start``
+#      production build on the runner so we can A/B prod vs dev later
+#      and so we don't pay the bind-mount/dev penalty in CI).
+#   2. Run the FastAPI pytest suite first as a gate — if backend
+#      contract tests are red, the E2E run will just amplify the
+#      failure with less useful output.
+#   3. Run Playwright. Upload the HTML report + trace artifacts on
+#      failure so a flaky CI run is debuggable without re-running.
+#
+# Triggers on PRs touching the api or web app, plus pushes to main.
+name: e2e
+
+on:
+  pull_request:
+    paths:
+      - "apps/**"
+      - "scripts/**"
+      - "docker-compose.yml"
+      - ".github/workflows/e2e.yml"
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      # Disables the per-IP rate limiter for the suite. The flag is
+      # rejected in ``app_env=production`` regardless, so it's safe to
+      # set unconditionally for CI.
+      RATE_LIMIT_DISABLED: "true"
+      APP_ENV: development
+      SECRET_KEY: ci-secret-${{ github.run_id }}
+      S3_SECRET_KEY: ci-s3-secret-${{ github.run_id }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # ── Backend: bring the dependent services up ─────────────────────
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Cache docker layers
+        uses: actions/cache@v4
+        with:
+          path: /tmp/.buildx-cache
+          key: ${{ runner.os }}-buildx-${{ hashFiles('apps/api/pyproject.toml', 'apps/api/uv.lock', 'apps/api/Dockerfile') }}
+          restore-keys: |
+            ${{ runner.os }}-buildx-
+
+      - name: Compose up
+        run: |
+          docker compose up -d postgres redis seaweedfs
+          docker compose build api worker migrate
+          docker compose run --rm migrate
+          docker compose up -d api worker
+
+      - name: Wait for /health
+        run: |
+          for i in $(seq 1 60); do
+            if curl -sf http://localhost:8000/health >/dev/null; then
+              echo "api healthy"; exit 0
+            fi
+            sleep 1
+          done
+          echo "api never became healthy" >&2
+          docker compose logs --tail 80 api worker >&2
+          exit 1
+
+      # ── Backend: pytest as a gate ────────────────────────────────────
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v3
+        with:
+          enable-cache: true
+
+      - name: Run pytest
+        working-directory: apps/api
+        run: |
+          uv sync --dev
+          uv run pytest tests/ -q
+
+      # ── Frontend: production build + start ───────────────────────────
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+          cache-dependency-path: apps/web/pnpm-lock.yaml
+
+      - name: Install web deps
+        working-directory: apps/web
+        run: pnpm install --frozen-lockfile
+
+      - name: Build web
+        working-directory: apps/web
+        env:
+          NEXT_PUBLIC_API_BASE_URL: http://localhost:8000/api/v1
+          NEXT_PUBLIC_OPENAPI_URL: http://localhost:8000/openapi.json
+          NEXT_PUBLIC_APP_ENV: development
+        run: pnpm build
+
+      - name: Start web (production)
+        working-directory: apps/web
+        env:
+          NEXT_PUBLIC_API_BASE_URL: http://localhost:8000/api/v1
+          NEXT_PUBLIC_APP_ENV: development
+        run: |
+          nohup pnpm start >/tmp/web.log 2>&1 &
+          for i in $(seq 1 60); do
+            if curl -sf http://localhost:3000 >/dev/null; then
+              echo "web ready"; exit 0
+            fi
+            sleep 1
+          done
+          echo "web never started" >&2
+          tail -80 /tmp/web.log >&2
+          exit 1
+
+      # ── Playwright ───────────────────────────────────────────────────
+      - name: Install Playwright browsers
+        working-directory: apps/web
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Run Playwright tests
+        working-directory: apps/web
+        env:
+          PLAYWRIGHT_SKIP_WEBSERVER: "1"
+          # CI runs a production build, so parallel workers don't trigger
+          # the dev-mode cold-compile contention that forces 1 worker locally.
+          PLAYWRIGHT_WORKERS: "4"
+        run: pnpm test:e2e
+
+      # ── Artifacts: report + traces on failure ────────────────────────
+      - name: Upload Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: apps/web/playwright-report/
+          retention-days: 7
+
+      - name: Upload Playwright traces + screenshots
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-test-results
+          path: apps/web/test-results/
+          retention-days: 7
+
+      - name: Dump compose logs on failure
+        if: failure()
+        run: |
+          docker compose logs api worker postgres redis seaweedfs > /tmp/compose.log 2>&1 || true
+          tail -300 /tmp/compose.log >&2 || true

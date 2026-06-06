@@ -1,0 +1,88 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    /* Page chrome — warm off-white instead of pure white. Gives charts
+       and cards a tiny bit of contrast to land on without looking grey. */
+    --background: 30 33% 99%;
+    --foreground: 222 47% 11%;
+
+    --muted: 215 25% 94%;
+    --muted-foreground: 215 16% 42%;
+
+    --popover: 0 0% 100%;
+    --popover-foreground: 222 47% 11%;
+    --card: 0 0% 100%;
+    --card-foreground: 222 47% 11%;
+    --border: 215 25% 90%;
+    --input: 215 25% 90%;
+
+    /* Brand. Emerald reads as "fresh / kitchen-y" without being cliché.
+       Foreground is white because emerald-600 is dark enough that text
+       on it doesn't need an extra dark layer. */
+    --primary: 160 84% 35%;
+    --primary-foreground: 0 0% 100%;
+
+    /* Soft warm secondary — used for hover and small highlights. */
+    --secondary: 18 96% 96%;
+    --secondary-foreground: 18 75% 38%;
+
+    --accent: 160 70% 95%;
+    --accent-foreground: 160 84% 25%;
+
+    --destructive: 0 76% 51%;
+    --destructive-foreground: 0 0% 100%;
+    --success: 142 71% 38%;
+    --success-foreground: 0 0% 100%;
+    --warning: 38 92% 50%;
+    --warning-foreground: 30 60% 14%;
+    --info: 199 89% 48%;
+    --info-foreground: 0 0% 100%;
+
+    --ring: 160 84% 35%;
+    --radius: 0.625rem;
+    --font-sans: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto;
+
+    /* Multi-series chart palette — use via `hsl(var(--chart-N))` so a
+       future dark-mode flip can re-tune without touching every Recharts
+       call site. */
+    --chart-1: 160 84% 35%;  /* emerald — primary line */
+    --chart-2: 199 89% 48%;  /* sky     — actuals / 2nd series */
+    --chart-3: 38 92% 50%;   /* amber   — warning / 3rd series */
+    --chart-4: 270 70% 60%;  /* violet  — 4th series */
+    --chart-5: 340 75% 55%;  /* rose    — 5th series */
+  }
+
+  .dark {
+    --background: 222 47% 11%;
+    --foreground: 210 40% 98%;
+    --muted: 217 33% 17%;
+    --muted-foreground: 215 20% 65%;
+    --popover: 222 47% 11%;
+    --popover-foreground: 210 40% 98%;
+    --card: 222 40% 14%;
+    --card-foreground: 210 40% 98%;
+    --border: 217 33% 22%;
+    --input: 217 33% 22%;
+    --primary: 160 70% 45%;
+    --primary-foreground: 222 47% 11%;
+    --secondary: 18 30% 22%;
+    --secondary-foreground: 18 90% 80%;
+    --accent: 160 30% 22%;
+    --accent-foreground: 160 80% 80%;
+    --destructive: 0 62% 45%;
+    --destructive-foreground: 0 0% 100%;
+    --ring: 160 70% 45%;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  body {
+    @apply bg-background text-foreground font-sans antialiased;
+  }
+}

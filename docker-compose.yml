@@ -1,0 +1,156 @@
+x-app-env: &app-env
+  DATABASE_URL: postgresql+psycopg://restaurant:restaurant@postgres:5432/restaurant_intelligence
+  REDIS_URL: redis://redis:6379/0
+  FORECAST_ENGINE: ${FORECAST_ENGINE:-chronos}
+  CHRONOS_MODEL_ID: ${CHRONOS_MODEL_ID:-amazon/chronos-2}
+  CHRONOS_DEVICE: ${CHRONOS_DEVICE:-cpu}
+  EMAIL_PROVIDER: ${EMAIL_PROVIDER:-fake}
+  APP_ENV: ${APP_ENV:-development}
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  RESEND_API_KEY: ${RESEND_API_KEY:-}
+  SQUARE_ACCESS_TOKEN: ${SQUARE_ACCESS_TOKEN:-}
+  SECRET_KEY: ${SECRET_KEY:-dev-secret-change-me}
+  CORS_ALLOW_ORIGINS: ${CORS_ALLOW_ORIGINS:-http://localhost:3000}
+  # Object storage — SeaweedFS in dev (S3-compatible). Override S3_ENDPOINT_URL
+  # to "" (empty) to fall back to real AWS S3 in prod.
+  S3_ENDPOINT_URL: ${S3_ENDPOINT_URL:-http://seaweedfs:8333}
+  S3_REGION: ${S3_REGION:-us-east-1}
+  S3_ACCESS_KEY: ${S3_ACCESS_KEY:-seaweed-dev-access}
+  S3_SECRET_KEY: ${S3_SECRET_KEY:-seaweed-dev-secret}
+  S3_BUCKET_MODELS: ${S3_BUCKET_MODELS:-restaurant-models}
+  # Set to "true" before bringing the stack up to run E2E tests without
+  # the per-IP login cap blocking the suite. Default off — production
+  # ignores this flag regardless (see app/shared/rate_limit.py).
+  RATE_LIMIT_DISABLED: ${RATE_LIMIT_DISABLED:-false}
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: restaurant
+      POSTGRES_PASSWORD: restaurant
+      POSTGRES_DB: restaurant_intelligence
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U restaurant -d restaurant_intelligence"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # SeaweedFS — one-process dev cluster (master + volume + filer + S3 gateway).
+  # The S3 gateway runs unauthenticated in dev; boto3 still requires non-empty
+  # access/secret keys but accepts any string. For prod, point S3_ENDPOINT_URL
+  # at real AWS S3 (or a hardened SeaweedFS with -s3.config credentials).
+  seaweedfs:
+    image: chrislusf/seaweedfs:latest
+    command: ["server", "-s3", "-dir=/data"]
+    ports:
+      - "9333:9333"  # master HTTP
+      - "8333:8333"  # S3 API
+      - "8888:8888"  # filer HTTP
+    volumes:
+      - seaweedfs_data:/data
+    healthcheck:
+      # Use the master HTTP endpoint on :9333 (always 200, no auth needed) as
+      # the liveness signal — when master is up, the S3 gateway on :8333 is
+      # already serving in this all-in-one process. Explicit 127.0.0.1 because
+      # the container resolves "localhost" to IPv6 (::1) which the server doesn't bind.
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:9333/cluster/status || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  migrate:
+    build: ./apps/api
+    command: ["/app/.venv/bin/alembic", "upgrade", "head"]
+    environment: *app-env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      seaweedfs:
+        condition: service_healthy
+    restart: "no"
+    volumes:
+      - ./apps/api/alembic:/app/alembic
+
+  api:
+    build: ./apps/api
+    command: ["/app/.venv/bin/uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    ports:
+      - "8000:8000"
+    environment: *app-env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      seaweedfs:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    volumes:
+      - model_cache:/app/.cache/huggingface
+
+  worker:
+    build: ./apps/api
+    command: ["/app/.venv/bin/python", "-m", "app.workers.worker"]
+    environment: *app-env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      seaweedfs:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    volumes:
+      - model_cache:/app/.cache/huggingface
+
+  # Dev-mode service: runs `next dev` with bind-mounted source so frontend
+  # edits hot-reload without rebuilding the image. For a production-style
+  # static build, run `docker compose -f docker-compose.yml -f docker-compose.prod.yml up web`
+  # (or use the `runner` stage of apps/web/Dockerfile directly).
+  web:
+    build:
+      context: ./apps/web
+      target: deps
+    command: ["pnpm", "exec", "next", "dev", "-H", "0.0.0.0", "-p", "3000"]
+    working_dir: /app
+    ports:
+      - "3000:3000"
+    environment:
+      NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://localhost:8000/api/v1}
+      NEXT_PUBLIC_OPENAPI_URL: ${NEXT_PUBLIC_OPENAPI_URL:-http://localhost:8000/openapi.json}
+      NEXT_PUBLIC_APP_ENV: development
+      # Force polling so the bind mount file-watch is reliable on macOS/Windows.
+      CHOKIDAR_USEPOLLING: "true"
+      WATCHPACK_POLLING: "true"
+      NEXT_TELEMETRY_DISABLED: "1"
+    volumes:
+      - ./apps/web:/app
+      # Anonymous volumes shadow the bind mount so node_modules and .next
+      # stay container-local and aren't clobbered by the host directory.
+      - /app/node_modules
+      - /app/.next
+    depends_on:
+      api:
+        condition: service_started
+
+volumes:
+  postgres_data:
+  model_cache:
+  seaweedfs_data:
