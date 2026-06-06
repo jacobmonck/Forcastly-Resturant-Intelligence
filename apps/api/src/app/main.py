@@ -22,6 +22,7 @@ import app.modules.pos_integrations.models  # noqa: F401
 import app.modules.recipes.models  # noqa: F401
 import app.modules.suppliers.models  # noqa: F401
 import app.modules.users.models  # noqa: F401
+import app.modules.waitlist.models  # noqa: F401
 import app.modules.weather.models  # noqa: F401
 from app.config import get_settings
 from app.database import check_database_connection
@@ -61,6 +62,12 @@ def create_app() -> FastAPI:
                 "S3_SECRET_KEY must be set when APP_ENV="
                 f"{settings.app_env!r}. Refusing to start with the default "
                 "SeaweedFS dev credential."
+            )
+        if settings.waitlist_ip_salt == "change-me-waitlist-salt":
+            raise RuntimeError(
+                "WAITLIST_IP_SALT must be set when APP_ENV="
+                f"{settings.app_env!r}. Refusing to start with the default "
+                "development salt."
             )
 
     app = FastAPI(
@@ -111,6 +118,12 @@ def create_app() -> FastAPI:
     # `require_business_access`, which validates the JWT and (when the path
     # contains `{business_id}`) checks the caller has membership.
     app.include_router(auth_router, prefix=prefix)
+
+    from app.modules.waitlist.router import router as waitlist_router
+
+    # Public — same reasoning as auth_router. The marketing page hits
+    # this endpoint before the visitor has any session.
+    app.include_router(waitlist_router, prefix=prefix)
 
     protected = [Depends(require_business_access)]
     app.include_router(business_router, prefix=prefix, dependencies=protected)

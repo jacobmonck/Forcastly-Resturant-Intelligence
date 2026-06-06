@@ -20,6 +20,11 @@ class Settings(BaseSettings):
     api_v1_prefix: str = "/api/v1"
     secret_key: str = "change-me"
 
+    # Waitlist: salt for SHA-256-hashing the visitor IP before persisting.
+    # Treat it like SECRET_KEY — staging/prod must override the default at
+    # startup (see app.main).
+    waitlist_ip_salt: str = "change-me-waitlist-salt"
+
     # CORS — comma-separated list of origins allowed to call the API. The
     # Next.js dashboard reads NEXT_PUBLIC_API_BASE_URL and runs on a different
     # origin, so the API must explicitly allow it.
