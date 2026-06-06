@@ -62,6 +62,12 @@ def create_app() -> FastAPI:
                 f"{settings.app_env!r}. Refusing to start with the default "
                 "SeaweedFS dev credential."
             )
+        if settings.waitlist_ip_salt == "change-me-waitlist-salt":
+            raise RuntimeError(
+                "WAITLIST_IP_SALT must be set when APP_ENV="
+                f"{settings.app_env!r}. Refusing to start with the default "
+                "development salt."
+            )
 
     app = FastAPI(
         title="Restaurant Intelligence API",
