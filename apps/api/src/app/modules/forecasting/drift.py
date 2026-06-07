@@ -3,11 +3,9 @@ Drift detection for persisted per-business models.
 
 For each business with an active TrainedModel, we compute the rolling WAPE of
 recent forecast results vs. observed sales over the last DRIFT_WINDOW_DAYS.
-If recent WAPE is materially worse than the model's `baseline_wape` (the score
-at the time it was registered), we enqueue a retrain.
-
-This is intentionally conservative — the threshold has to be hit by a real
-gap, not measurement noise, because retrains aren't free.
+`baseline_wape` now stores the seasonal-naive WAPE captured on the same
+validation window at training time. If the live WAPE exceeds the naive
+baseline the LightGBM model is no longer adding value → retrain.
 """
 
 from __future__ import annotations
@@ -35,11 +33,10 @@ DRIFT_WINDOW_DAYS = 14
 # Minimum (actual, predicted) pairs required to trust the comparison.
 DRIFT_MIN_PAIRS = 20
 
-# Recent WAPE must exceed baseline by this factor to trigger a retrain.
-# 1.20 = 20% relative degradation. Chosen on the high side because rolling
-# windows are noisy and we'd rather miss a real drift week than retrain
-# unnecessarily for everyone every Monday.
-DRIFT_THRESHOLD_FACTOR = 1.20
+# baseline_wape now stores the seasonal-naive WAPE captured on the same
+# validation window at training time. If live > baseline the model is no
+# longer beating the naive baseline → retrain.
+DRIFT_THRESHOLD_FACTOR = 1.0
 
 
 def compute_recent_wape(business_id: uuid.UUID, db: Session) -> tuple[float | None, int]:
