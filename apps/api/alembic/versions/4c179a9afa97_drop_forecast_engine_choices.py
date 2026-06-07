@@ -1,7 +1,7 @@
 """drop_forecast_engine_choices
 
 Revision ID: 4c179a9afa97
-Revises: d7c2f3e85b91
+Revises: c7b66b5dd2aa
 Create Date: 2026-06-07 00:15:28.192965
 
 """
@@ -14,7 +14,7 @@ from sqlalchemy.dialects import postgresql
 
 # revision identifiers, used by Alembic.
 revision: str = '4c179a9afa97'
-down_revision: Union[str, Sequence[str], None] = 'd7c2f3e85b91'
+down_revision: Union[str, Sequence[str], None] = 'c7b66b5dd2aa'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
