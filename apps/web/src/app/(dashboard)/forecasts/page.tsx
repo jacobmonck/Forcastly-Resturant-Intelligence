@@ -42,6 +42,7 @@ import { NoBusinessState } from "@/components/empty-states/no-business-state";
 import { PageHeader } from "@/components/layout/page-header";
 import { StatusBadge } from "@/components/status-badge";
 import { useCreateForecastJob, useForecastJobs } from "@/features/forecasts/hooks";
+import { ModelHealthCard } from "@/features/model-health/model-health-card";
 import { TrainedModelsCard } from "@/features/trained-models/registry-card";
 import { useActiveBusinessId } from "@/lib/active-business";
 import { ApiError } from "@/lib/api/errors";
@@ -186,6 +187,8 @@ export default function ForecastsPage() {
       />
 
       <TrainedModelsCard businessId={businessId} />
+
+      <ModelHealthCard businessId={businessId} />
 
       <Card>
         <CardHeader>
