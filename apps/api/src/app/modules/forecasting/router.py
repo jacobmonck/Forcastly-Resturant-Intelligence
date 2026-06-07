@@ -377,35 +377,6 @@ def get_backtest_metrics(
     return [BacktestMetricOut.model_validate(m) for m in metrics]
 
 
-# ── Forecast engine selection (champion/challenger) ───────────────────────────
-
-
-@router.post(
-    "/businesses/{business_id}/forecast-engine/choice",
-)
-def set_engine_choice(
-    business_id: uuid.UUID,
-    db: Session = Depends(get_db),
-) -> None:
-    """Removed — engine-choice table dropped. Task 15 will delete this route."""
-    from fastapi import HTTPException
-
-    raise HTTPException(status_code=404, detail="Engine choice management removed.")
-
-
-@router.get(
-    "/businesses/{business_id}/forecast-engine/leaderboard",
-)
-def get_engine_leaderboard(
-    business_id: uuid.UUID,
-    db: Session = Depends(get_db),
-) -> None:
-    """Removed — engine-choice table dropped. Task 15 will delete this route."""
-    from fastapi import HTTPException
-
-    raise HTTPException(status_code=404, detail="Engine leaderboard removed.")
-
-
 # ── Per-business trained-model registry ───────────────────────────────────
 
 
