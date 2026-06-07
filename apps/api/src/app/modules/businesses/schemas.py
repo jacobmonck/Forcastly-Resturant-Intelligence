@@ -12,8 +12,7 @@ class BusinessCreate(BaseModel):
     email: EmailStr | None = None
     phone: str | None = None
     timezone: str = "UTC"
-    # Cold-start signal for forecast engine selection — see
-    # engine_selector.VERTICAL_DEFAULTS for values with built-in defaults.
+    # Restaurant vertical (e.g. "coffee", "qsr", "bakery"). Free-form.
     vertical: str | None = Field(default=None, max_length=50)
 
 

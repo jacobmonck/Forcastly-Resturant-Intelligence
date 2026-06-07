@@ -89,10 +89,8 @@ def _execute_forecast(db: Session, job: ForecastJob) -> None:
     from app.config import get_settings
 
     settings = get_settings()
-    # job.engine is set at creation time by engine_selector.pick_engine_for.
-    # Fall back to the global default for legacy jobs created before that field existed.
-    # Passing business_id + db lets engines (currently LightGBM) load a persisted
-    # per-business bundle from the model registry instead of training from scratch.
+    # Passing business_id + db lets LightGBM load a persisted per-business bundle
+    # from the model registry instead of training from scratch.
     engine = get_forecast_engine(business_id=job.business_id, db=db)
 
     sales_repo = SalesObservationRepository(db)

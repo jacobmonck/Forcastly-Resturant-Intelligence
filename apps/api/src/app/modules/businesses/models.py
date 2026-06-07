@@ -20,10 +20,8 @@ class Business(Base):
     email: Mapped[str | None] = mapped_column(String(255), nullable=True)
     phone: Mapped[str | None] = mapped_column(String(50), nullable=True)
     timezone: Mapped[str] = mapped_column(String(100), default="UTC", nullable=False)
-    # Used as the cold-start signal for forecast engine selection (per-vertical
-    # defaults) until enough history accumulates for the rolling backtest to
-    # pick a winner. Free-form for now; see engine_selector.VERTICAL_DEFAULTS
-    # for the values that actually have engine defaults.
+    # Restaurant vertical (e.g. "coffee", "qsr", "bakery"). Free-form; used for
+    # display and future segmentation.
     vertical: Mapped[str | None] = mapped_column(String(50), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     created_at: Mapped[datetime] = mapped_column(

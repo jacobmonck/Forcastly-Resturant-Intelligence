@@ -23,9 +23,7 @@ class ForecastService:
 
     def create_job(self, business_id: uuid.UUID, payload: ForecastJobCreate) -> ForecastJob:
         from app.modules.forecasting.engine import get_forecast_engine
-        from app.modules.forecasting.engine_selector import pick_engine_for
 
-        engine_name, _source = pick_engine_for(business_id, payload.horizon_days, self.db)
         engine = get_forecast_engine()
         start_date = payload.forecast_start_date or date.today()
         end_date = start_date + timedelta(days=payload.horizon_days - 1)
@@ -34,7 +32,7 @@ class ForecastService:
             business_id=business_id,
             status="queued",
             horizon_days=payload.horizon_days,
-            engine=engine_name,
+            engine="lightgbm",
             model_id=engine.model_id,
             forecast_start_date=start_date,
             forecast_end_date=end_date,
@@ -87,25 +85,15 @@ class BacktestService:
         engine_override: str | None = None,
         is_evaluation: bool = False,
     ) -> BacktestJob:
-        """Create a backtest job, resolving the engine via the per-business selector.
-
-        `engine_override` and `is_evaluation` are for the rolling backtest evaluator,
-        which must pin a specific engine and mark the job as internal so it's hidden
-        from the user-facing backtest list by default.
-        """
+        """Create a backtest job using LightGBM."""
         from app.modules.forecasting.engine import get_forecast_engine
-        from app.modules.forecasting.engine_selector import pick_engine_for
 
-        if engine_override is not None:
-            engine_name = engine_override
-        else:
-            engine_name, _source = pick_engine_for(business_id, payload.holdout_days, self.db)
         engine = get_forecast_engine()
         job = BacktestJob(
             business_id=business_id,
             status="queued",
             holdout_days=payload.holdout_days,
-            engine=engine_name,
+            engine="lightgbm",
             model_id=engine.model_id,
             is_evaluation=is_evaluation,
             location_ids=[str(lid) for lid in payload.location_ids]
