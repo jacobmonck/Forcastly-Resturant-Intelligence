@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import uuid
 from datetime import date, datetime
+from typing import Literal
+
 from pydantic import BaseModel, Field, field_validator
 
 
@@ -203,3 +205,22 @@ class BacktestResultOut(BaseModel):
     predicted_units_low: float
     predicted_units_expected: float
     predicted_units_high: float
+
+
+class ModelHealthRead(BaseModel):
+    business_id: uuid.UUID
+    status: Literal[
+        "healthy",
+        "cold_start",
+        "retraining_queued",
+        "falling_back_to_baseline",
+        "retraining_failed",
+        "no_live_data",
+    ]
+    model_id: str | None
+    bundle_schema_version: int | None
+    training_start_date: date | None
+    training_end_date: date | None
+    trained_at: datetime | None
+    live_wape: float | None
+    baseline_wape: float | None

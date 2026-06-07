@@ -21,6 +21,7 @@ from app.modules.forecasting.schemas import (
     ForecastJobCreate,
     ForecastJobOut,
     ForecastResultOut,
+    ModelHealthRead,
     ModelTrainingTriggerIn,
     ModelTrainingTriggerOut,
     SalesBulkUpsertRequest,
@@ -28,7 +29,7 @@ from app.modules.forecasting.schemas import (
     SalesObservationOut,
     TrainedModelOut,
 )
-from app.modules.forecasting.service import BacktestService, ForecastService
+from app.modules.forecasting.service import BacktestService, ForecastService, get_model_health
 from app.modules.jobs.queue import (
     enqueue_backtest_job,
     enqueue_forecast_job,
@@ -427,3 +428,18 @@ def trigger_model_retrain(
         status="queued",
         message="Model retraining queued — registry updates once the worker finishes.",
     )
+
+
+# ── Model health ───────────────────────────────────────────────────────────────
+
+
+@router.get(
+    "/businesses/{business_id}/forecasting/model-health",
+    response_model=ModelHealthRead,
+)
+def model_health_endpoint(
+    business_id: uuid.UUID,
+    db: Session = Depends(get_db),
+) -> ModelHealthRead:
+    """Current health status for this business's active LightGBM model."""
+    return get_model_health(business_id, db)

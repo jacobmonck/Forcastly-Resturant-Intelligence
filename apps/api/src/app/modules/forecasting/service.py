@@ -3,6 +3,7 @@ from __future__ import annotations
 import uuid
 from datetime import date, timedelta
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -133,3 +134,46 @@ class BacktestService:
             offset=offset,
             limit=limit,
         )
+
+
+def get_model_health(business_id: uuid.UUID, db: Session) -> dict:
+    from app.modules.forecasting.drift import compute_recent_wape
+    from app.modules.forecasting.models import TrainedModel
+
+    active = db.scalar(
+        select(TrainedModel)
+        .where(TrainedModel.business_id == business_id)
+        .where(TrainedModel.model_kind == "lightgbm")
+        .where(TrainedModel.is_active.is_(True))
+    )
+    if active is None:
+        return {
+            "business_id": business_id,
+            "status": "cold_start",
+            "model_id": None,
+            "bundle_schema_version": None,
+            "training_start_date": None,
+            "training_end_date": None,
+            "trained_at": None,
+            "live_wape": None,
+            "baseline_wape": None,
+        }
+
+    live_wape, _n_pairs = compute_recent_wape(business_id, db)
+    if live_wape is None:
+        status = "no_live_data"
+    elif active.baseline_wape is not None and live_wape > active.baseline_wape:
+        status = "retraining_queued"
+    else:
+        status = "healthy"
+    return {
+        "business_id": business_id,
+        "status": status,
+        "model_id": "lightgbm-quantile-v2",
+        "bundle_schema_version": active.bundle_schema_version,
+        "training_start_date": active.training_start_date,
+        "training_end_date": active.training_end_date,
+        "trained_at": active.trained_at,
+        "live_wape": live_wape,
+        "baseline_wape": active.baseline_wape,
+    }
