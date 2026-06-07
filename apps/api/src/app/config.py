@@ -3,7 +3,6 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -43,10 +42,6 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
 
     # Forecasting
-    chronos_model_id: str = "amazon/chronos-2"
-    chronos_device: str = "auto"
-    forecast_engine: Literal["chronos", "lightgbm", "test_mock"] = "chronos"
-    forecast_model_cache_dir: str = "/app/.cache/huggingface"
     forecast_batch_size: int = 64
     default_forecast_horizon_days: int = 7
     max_forecast_horizon_days: int = 30
@@ -65,7 +60,6 @@ class Settings(BaseSettings):
     # Trained-model storage layout under s3_bucket_models:
     #   {model_kind}/{business_id}/{version}.{ext}
     # e.g. lightgbm/8f65bec1.../{uuid}.pkl
-    #      chronos_lora/8f65bec1.../{uuid}/adapter_model.bin  (future)
 
     # Weather
     open_meteo_base_url: str = "https://api.open-meteo.com"
@@ -79,11 +73,6 @@ class Settings(BaseSettings):
     # Square POS
     square_environment: Literal["sandbox", "production"] = "sandbox"
     square_access_token: str = ""
-
-    @field_validator("forecast_engine", mode="before")
-    @classmethod
-    def validate_engine(cls, v: str) -> str:
-        return v.lower().strip()
 
     @property
     def is_testing(self) -> bool:
