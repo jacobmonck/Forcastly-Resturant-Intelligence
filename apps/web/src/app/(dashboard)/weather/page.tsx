@@ -97,7 +97,7 @@ export default function WeatherPage() {
     <div className="space-y-6">
       <PageHeader
         title="Weather"
-        description="Open-Meteo sync controls and per-location coverage. Weather covariates feed Chronos-2."
+        description="Open-Meteo sync controls and per-location coverage. Weather covariates feed the forecast model."
       />
 
       <Card>

@@ -127,7 +127,7 @@ export default function ItemsPage() {
     <div className="space-y-6">
       <PageHeader
         title="Items"
-        description="Menu items (or SKUs) forecastable by Chronos-2. Mark items as forecastable to include them in forecast jobs."
+        description="Menu items (or SKUs) included in demand forecasts. Mark items as forecastable to include them in forecast jobs."
         actions={
           <Dialog open={open} onOpenChange={setOpen}>
             <DialogTrigger asChild>
@@ -192,7 +192,7 @@ export default function ItemsPage() {
       <Card>
         <CardHeader>
           <CardTitle>All items</CardTitle>
-          <CardDescription>Forecastable status drives Chronos-2 inclusion.</CardDescription>
+          <CardDescription>Forecastable status drives forecast inclusion.</CardDescription>
         </CardHeader>
         <CardContent>
           {isError ? (

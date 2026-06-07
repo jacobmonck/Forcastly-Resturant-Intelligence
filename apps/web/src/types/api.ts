@@ -269,7 +269,7 @@ export interface EngineChoiceInput {
 export interface TrainedModel {
   id: UUID;
   business_id: UUID;
-  model_kind: string;  // "lightgbm" today; "chronos_lora" reserved
+  model_kind: string;  // "lightgbm"
   version: string;
   storage_uri: string;
   training_start_date: ISODate | null;

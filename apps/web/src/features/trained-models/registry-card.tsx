@@ -20,7 +20,6 @@ import { useIsTrainedModelsLive, useTrainedModels, useTriggerRetrain } from "./h
 
 const MODEL_KIND_LABEL: Record<string, string> = {
   lightgbm: "LightGBM",
-  chronos_lora: "Chronos LoRA",
 };
 
 export function TrainedModelsCard({ businessId }: { businessId: UUID }) {
