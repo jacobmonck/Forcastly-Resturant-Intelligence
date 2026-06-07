@@ -24,10 +24,10 @@ def train_business_model(business_id: str, model_kind: str = "lightgbm") -> None
         try:
             if model_kind == "lightgbm":
                 from app.modules.forecasting.model_training import (
-                    train_lightgbm_for_business,
+                    train_business_model,
                 )
 
-                row = train_lightgbm_for_business(bid, db)
+                row = train_business_model(bid, db)
                 logger.info(
                     "Trained lightgbm for biz=%s id=%s baseline_wape=%s",
                     business_id, row.id, row.baseline_wape,
