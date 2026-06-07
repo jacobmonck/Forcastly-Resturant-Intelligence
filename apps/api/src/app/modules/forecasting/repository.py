@@ -253,15 +253,12 @@ class BacktestJobRepository:
         self,
         business_id: uuid.UUID,
         status: str | None = None,
-        include_evaluation: bool = False,
         offset: int = 0,
         limit: int = 50,
     ) -> tuple[list[BacktestJob], int]:
         stmt = select(BacktestJob).where(BacktestJob.business_id == business_id)
         if status:
             stmt = stmt.where(BacktestJob.status == status)
-        if not include_evaluation:
-            stmt = stmt.where(BacktestJob.is_evaluation.is_(False))
         total = self.db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
         stmt = stmt.order_by(BacktestJob.queued_at.desc()).offset(offset).limit(limit)
         return list(self.db.scalars(stmt).all()), total

@@ -21,7 +21,6 @@ logger = logging.getLogger(__name__)
 JOB_ID_DAILY_WEATHER = "scheduled_daily_weather_sync"
 JOB_ID_DAILY_POS = "scheduled_daily_pos_sync"
 JOB_ID_DAILY_CALENDAR = "scheduled_daily_calendar_refresh"
-JOB_ID_WEEKLY_ENGINE_EVAL = "scheduled_weekly_engine_evaluation"
 JOB_ID_DAILY_DRIFT_CHECK = "scheduled_daily_drift_check"
 
 
@@ -102,35 +101,6 @@ def daily_pos_sync() -> None:
 # ── Daily calendar refresh: 01:00 UTC (extends calendar 90 days forward) ─────
 
 
-def weekly_engine_evaluation() -> None:
-    """Enqueue per-business engine evaluation for every active business, then re-schedule a week out.
-
-    The actual rolling backtest race happens inside `run_engine_evaluation`
-    on the worker; here we just fan out one job per tenant. We reschedule
-    `tomorrow + 6 days` so subsequent runs land ~7 days apart at the same
-    UTC hour, even though the shared scheduler bootstrap thinks of slots in
-    daily terms.
-    """
-    from app.database import get_session_factory
-    from app.modules.businesses.models import Business
-    from app.modules.jobs.queue import enqueue_engine_evaluation
-
-    enqueued = 0
-    try:
-        factory = get_session_factory()
-        with factory() as db:
-            stmt = select(Business).where(Business.is_active.is_(True))
-            for biz in db.scalars(stmt).all():
-                enqueue_engine_evaluation(str(biz.id))
-                enqueued += 1
-        logger.info("weekly_engine_evaluation: enqueued %d business evaluations", enqueued)
-    except Exception as exc:  # noqa: BLE001
-        logger.exception("weekly_engine_evaluation tick failed: %s", exc)
-    finally:
-        next_run = _next_run_at(4, 0) + timedelta(days=6)
-        _reschedule(JOB_ID_WEEKLY_ENGINE_EVAL, weekly_engine_evaluation, next_run)
-
-
 def daily_drift_check() -> None:
     """Compute recent rolling WAPE per business, enqueue retrains for the drifted ones.
 
@@ -199,8 +169,6 @@ SCHEDULED_TASKS: list[tuple[str, object, int, int]] = [
     (JOB_ID_DAILY_CALENDAR, daily_calendar_refresh, 1, 0),
     (JOB_ID_DAILY_WEATHER, daily_weather_sync, 2, 0),
     (JOB_ID_DAILY_POS, daily_pos_sync, 3, 0),
-    # Bootstraps as a daily 04:00 slot, but self-reschedules ~7 days out.
-    (JOB_ID_WEEKLY_ENGINE_EVAL, weekly_engine_evaluation, 4, 0),
     # Drift check runs after the daily POS sync has landed fresh actuals to
     # compare against — gives us yesterday's data in the rolling window.
     (JOB_ID_DAILY_DRIFT_CHECK, daily_drift_check, 5, 0),

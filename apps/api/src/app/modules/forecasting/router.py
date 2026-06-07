@@ -19,7 +19,6 @@ from app.modules.forecasting.schemas import (
     CovariateBulkUpsertResponse,
     CovariateOut,
     EngineChoiceIn,
-    EngineEvaluationTriggerOut,
     ForecastEngineChoiceOut,
     ForecastJobCreate,
     ForecastJobOut,
@@ -34,7 +33,6 @@ from app.modules.forecasting.schemas import (
 from app.modules.forecasting.service import BacktestService, ForecastService
 from app.modules.jobs.queue import (
     enqueue_backtest_job,
-    enqueue_engine_evaluation,
     enqueue_forecast_job,
     enqueue_model_training,
 )
@@ -312,10 +310,6 @@ def create_backtest_job(
 def list_backtest_jobs(
     business_id: uuid.UUID,
     status: str | None = Query(None, description="Filter by job status"),
-    include_evaluation: bool = Query(
-        False,
-        description="Include internal evaluator backtests (hidden by default).",
-    ),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=200),
     db: Session = Depends(get_db),
@@ -325,7 +319,6 @@ def list_backtest_jobs(
     items, total = svc.list_jobs(
         business_id,
         status=status,
-        include_evaluation=include_evaluation,
         offset=params.offset,
         limit=params.limit,
     )
@@ -387,32 +380,6 @@ def get_backtest_metrics(
 
 
 # ── Forecast engine selection (champion/challenger) ───────────────────────────
-
-
-@router.post(
-    "/businesses/{business_id}/forecast-engine/evaluate",
-    response_model=EngineEvaluationTriggerOut,
-    status_code=202,
-)
-def trigger_engine_evaluation(
-    business_id: uuid.UUID,
-    db: Session = Depends(get_db),
-) -> EngineEvaluationTriggerOut:
-    """Kick off a rolling backtest that races all candidate engines for this business.
-
-    Runs asynchronously on the worker. Each candidate produces a hidden
-    `is_evaluation=True` backtest job; the winner per horizon bucket is
-    written to `forecast_engine_choices` and applied to future forecasts.
-    """
-    from app.modules.businesses.service import BusinessService
-
-    BusinessService(db).get(business_id)  # 404 if missing
-    enqueue_engine_evaluation(str(business_id))
-    return EngineEvaluationTriggerOut(
-        business_id=business_id,
-        status="queued",
-        message="Engine evaluation queued — results land in the leaderboard once complete.",
-    )
 
 
 @router.post(

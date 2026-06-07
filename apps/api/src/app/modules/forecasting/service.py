@@ -82,8 +82,6 @@ class BacktestService:
         self,
         business_id: uuid.UUID,
         payload: BacktestJobCreate,
-        engine_override: str | None = None,
-        is_evaluation: bool = False,
     ) -> BacktestJob:
         """Create a backtest job using LightGBM."""
         from app.modules.forecasting.engine import get_forecast_engine
@@ -95,7 +93,6 @@ class BacktestService:
             holdout_days=payload.holdout_days,
             engine="lightgbm",
             model_id=engine.model_id,
-            is_evaluation=is_evaluation,
             location_ids=[str(lid) for lid in payload.location_ids]
             if payload.location_ids
             else None,
@@ -127,14 +124,12 @@ class BacktestService:
         self,
         business_id: uuid.UUID,
         status: str | None = None,
-        include_evaluation: bool = False,
         offset: int = 0,
         limit: int = 50,
     ) -> tuple[list[BacktestJob], int]:
         return self.job_repo.list_by_business(
             business_id,
             status=status,
-            include_evaluation=include_evaluation,
             offset=offset,
             limit=limit,
         )

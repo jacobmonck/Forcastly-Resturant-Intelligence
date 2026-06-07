@@ -67,15 +67,6 @@ def enqueue_email(supplier_order_id: str) -> None:
     q.enqueue(send_supplier_order_email, supplier_order_id, job_timeout=120)
 
 
-def enqueue_engine_evaluation(business_id: str) -> None:
-    from app.workers.tasks.engine_eval_tasks import run_engine_evaluation
-
-    q = get_forecast_queue()
-    # 9 inline backtests can take a few minutes; give it generous headroom.
-    q.enqueue(run_engine_evaluation, business_id, job_timeout=3600)
-    logger.info("Enqueued engine evaluation for business %s", business_id)
-
-
 def enqueue_model_training(business_id: str, model_kind: str = "lightgbm") -> None:
     from app.workers.tasks.model_training_tasks import train_business_model
 
