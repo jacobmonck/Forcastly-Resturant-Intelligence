@@ -41,7 +41,6 @@ import { ErrorState } from "@/components/error-states/error-state";
 import { NoBusinessState } from "@/components/empty-states/no-business-state";
 import { PageHeader } from "@/components/layout/page-header";
 import { StatusBadge } from "@/components/status-badge";
-import { ForecastEngineLeaderboardCard } from "@/features/forecast-engine/leaderboard-card";
 import { useCreateForecastJob, useForecastJobs } from "@/features/forecasts/hooks";
 import { TrainedModelsCard } from "@/features/trained-models/registry-card";
 import { useActiveBusinessId } from "@/lib/active-business";
@@ -185,8 +184,6 @@ export default function ForecastsPage() {
           </Dialog>
         }
       />
-
-      <ForecastEngineLeaderboardCard businessId={businessId} />
 
       <TrainedModelsCard businessId={businessId} />
 
