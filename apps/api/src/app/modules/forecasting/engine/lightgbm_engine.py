@@ -1,47 +1,18 @@
 """
-Per-series LightGBM quantile forecasting engine.
+Global per-business LightGBM quantile forecasting engine.
 
-Two modes
----------
-1. **Train-on-the-fly** (default when no bundle is loaded). Same behavior as the
-   original engine: for each series in the input we fit three LGBMRegressors on
-   the spot and predict. Slow but always works.
+One model per quantile (0.1, 0.5, 0.9) trained on all series in the business
+concatenated; series_id is passed as a LightGBM categorical feature. This
+shares weekly patterns and holiday effects across menu items and lets cold-
+start items get a usable forecast without their own 30-row floor.
 
-2. **Persisted bundle** (`engine.load_trained_model(bundle)`). For each series
-   that has cached models in the bundle we skip training entirely and just
-   recompute features + run inference. ~10–50× faster forecasts and the
-   per-business "fine-tune" is what's actually delivered: every series's
-   gradient-boosted trees were fit on that one tenant's history.
-
-Bundle shape
-------------
-A bundle is a plain dict (joblib-serializable) so it can round-trip through
-S3 and survive code changes if we add fields:
-
-    {
-        "schema_version": 1,
-        "model_kind": "lightgbm",
-        "trained_at": "2026-06-04T22:30:00+00:00",
-        "training_start_date": "2026-03-06",
-        "training_end_date": "2026-06-03",
-        "feature_columns": [...],
-        "series_models": {
-            "{business_id}__{location_id}__{item_id}": {
-                "0.1": <LGBMRegressor>,
-                "0.5": <LGBMRegressor>,
-                "0.9": <LGBMRegressor>,
-            },
-            ...
-        },
-    }
-
-New series that appear after training fall back to on-the-fly training so a
-just-added menu item still gets a forecast.
+Bundle is HMAC-signed (see serialize_bundle / deserialize_bundle).
 """
 
 from __future__ import annotations
 
 import hashlib
+import hmac
 import io
 import logging
 from datetime import date, datetime
@@ -52,47 +23,43 @@ import pandas as pd
 
 from app.exceptions import ForecastError
 from app.modules.forecasting.engine.base import ForecastEngine
+from app.modules.forecasting.engine.calibration import (
+    CalibrationBundle,
+    apply_quantile_calibration,
+    fit_quantile_calibration,
+)
 from app.modules.forecasting.engine.features import (
     ENGINEERED_FEATURE_COLUMNS,
     build_features,
     feature_columns_for_frame,
 )
+from app.modules.forecasting.engine.seasonal_naive import SeasonalNaiveEngine
 from app.shared.timestamps import utcnow
 
 logger = logging.getLogger(__name__)
 
 QUANTILES: tuple[float, float, float] = (0.1, 0.5, 0.9)
-
-# Minimum training rows after dropping lag-NaN warm-up. lag_28 needs 28 days
-# of warm-up, plus we want at least 30 actual training samples.
 MIN_TRAIN_ROWS = 30
-
-# Bumped when the bundle format breaks compatibility. Old bundles below this
-# version are treated as missing (engine falls back to on-the-fly training).
-BUNDLE_SCHEMA_VERSION = 1
+BUNDLE_SCHEMA_VERSION = 2
+VALIDATION_DAYS = 14
+SAMPLE_WEIGHT_HALFLIFE_DAYS = 60.0
+BASELINE_REJECT_MARGIN = 0.95
 
 
 class LightGBMEngine(ForecastEngine):
-    """Per-series LightGBM with quantile loss + engineered features."""
-
     def __init__(self, trained_bundle: dict | None = None) -> None:
         self._bundle = trained_bundle if _bundle_is_compatible(trained_bundle) else None
 
     @property
     def model_id(self) -> str:
-        return "lightgbm-quantile-v1"
-
-    # ── Bundle (un)loading ────────────────────────────────────────────────
+        return "lightgbm-quantile-v2"
 
     def load_trained_model(self, bundle: dict | None) -> None:
-        """Attach a persisted bundle so inference reuses pre-trained models."""
         self._bundle = bundle if _bundle_is_compatible(bundle) else None
 
     @property
     def has_trained_bundle(self) -> bool:
         return self._bundle is not None
-
-    # ── Training: produce a serializable bundle from context data ──────────
 
     def train(
         self,
@@ -100,37 +67,72 @@ class LightGBMEngine(ForecastEngine):
         training_start_date: date | None = None,
         training_end_date: date | None = None,
     ) -> dict:
-        """Fit per-series quantile models over all series in `context_df`.
-
-        Returns a bundle (plain dict) ready to be `serialize_bundle()`d and
-        uploaded. Series that fail to train (too few rows, LightGBM error)
-        are skipped and logged — at inference time they fall back to the
-        on-the-fly path.
-        """
         if context_df.empty:
             raise ForecastError("train(): context_df is empty.")
         _ensure_lightgbm_installed()
+        import lightgbm as lgb
 
-        series_models: dict[str, dict[float, Any]] = {}
-        feature_cols_seen: list[str] | None = None
-
-        for sid in context_df["series_id"].unique():
-            ctx = context_df[context_df["series_id"] == sid]
-            try:
-                models, feat_cols = self._train_single_series(ctx)
-            except ForecastError as exc:
-                logger.info("Skipping series %s during training: %s", sid, exc)
-                continue
-            except Exception as exc:  # noqa: BLE001
-                logger.exception("Series %s LightGBM training failed: %s", sid, exc)
-                continue
-            series_models[sid] = models
-            if feature_cols_seen is None:
-                feature_cols_seen = feat_cols
-
-        if not series_models:
+        prepped = _prep_training_frame(context_df)
+        if len(prepped) < MIN_TRAIN_ROWS:
             raise ForecastError(
-                "train(): no series had enough usable history to fit a LightGBM model."
+                f"only {len(prepped)} usable training rows (need {MIN_TRAIN_ROWS})."
+            )
+
+        series_index = _build_series_index(prepped["series_id"])
+        prepped["series_code"] = prepped["series_id"].map(series_index).astype("int64")
+
+        feature_cols = feature_columns_for_frame(prepped)
+        feature_cols = [c for c in feature_cols if c != "series_id"]
+        feature_cols = ["series_code", *feature_cols]
+
+        split_date = prepped["date"].max() - pd.Timedelta(days=VALIDATION_DAYS)
+        train_df = prepped[prepped["date"] <= split_date]
+        val_df = prepped[prepped["date"] > split_date]
+        if len(train_df) < MIN_TRAIN_ROWS or val_df.empty:
+            raise ForecastError(
+                "Not enough history to carve out a validation window."
+            )
+
+        X_train = train_df[feature_cols].astype(float).fillna(0.0)
+        y_train = train_df["units_sold"].astype(float)
+        X_val = val_df[feature_cols].astype(float).fillna(0.0)
+        y_val = val_df["units_sold"].astype(float)
+
+        weights = _exponential_recency_weights(train_df["date"])
+
+        quantile_models: dict[float, Any] = {}
+        val_predictions: dict[float, list[float]] = {}
+        for q in QUANTILES:
+            m = lgb.LGBMRegressor(**_lgbm_params(q))
+            m.fit(
+                X_train, y_train,
+                sample_weight=weights,
+                eval_set=[(X_val, y_val)],
+                categorical_feature=["series_code"],
+                callbacks=[lgb.early_stopping(stopping_rounds=50, verbose=False)],
+            )
+            quantile_models[q] = m
+            val_predictions[q] = m.predict(X_val).tolist()
+
+        calibration = fit_quantile_calibration(
+            actuals=y_val.tolist(),
+            raw=val_predictions,
+        )
+        calibrated_val = apply_quantile_calibration(calibration, raw=val_predictions)
+
+        baseline_wape = _seasonal_naive_val_wape(prepped, split_date)
+        from app.modules.forecasting.engine.metrics import compute_wape
+        lgbm_val_wape = compute_wape(
+            y_val.tolist(),
+            calibrated_val[0.5],
+        )
+        if lgbm_val_wape is None:
+            raise ForecastError("Validation WAPE undefined (zero actuals).")
+        if baseline_wape is not None and lgbm_val_wape >= baseline_wape * BASELINE_REJECT_MARGIN:
+            raise ForecastError(
+                f"LightGBM val WAPE {lgbm_val_wape:.4f} is not measurably "
+                f"better than seasonal-naive baseline {baseline_wape:.4f} "
+                f"(margin {BASELINE_REJECT_MARGIN}); refusing to ship bundle."
             )
 
         return {
@@ -140,11 +142,14 @@ class LightGBMEngine(ForecastEngine):
             "trained_at": utcnow().isoformat(),
             "training_start_date": _iso(training_start_date),
             "training_end_date": _iso(training_end_date),
-            "feature_columns": feature_cols_seen or [],
-            "series_models": series_models,
+            "feature_columns": feature_cols,
+            "categorical_features": ["series_code"],
+            "series_index": series_index,
+            "quantile_models": quantile_models,
+            "calibration": calibration,
+            "baseline_wape": baseline_wape,
+            "lgbm_val_wape": lgbm_val_wape,
         }
-
-    # ── Inference entrypoint ──────────────────────────────────────────────
 
     def predict(
         self,
@@ -165,145 +170,100 @@ class LightGBMEngine(ForecastEngine):
 
         _ensure_lightgbm_installed()
 
+        if self._bundle is None:
+            bundle = self.train(context_df)
+            self._bundle = bundle
+
+        series_index: dict[str, int] = self._bundle["series_index"]
+        feature_cols: list[str] = self._bundle["feature_columns"]
+        quantile_models: dict[float, Any] = self._bundle["quantile_models"]
+        calibration: CalibrationBundle | None = self._bundle.get("calibration")
+
         out_rows: list[dict[str, Any]] = []
+        unknown_series: list[str] = []
         for sid in future_df["series_id"].unique():
+            if sid not in series_index:
+                unknown_series.append(sid)
+                continue
             ctx = context_df[context_df["series_id"] == sid]
             fut = future_df[future_df["series_id"] == sid]
             if ctx.empty or fut.empty:
                 continue
             try:
-                cached = self._cached_models_for(sid)
-                if cached is not None:
-                    series_rows = self._predict_with_models(
-                        sid, ctx, fut, prediction_length, cached
+                out_rows.extend(
+                    self._predict_known_series(
+                        sid=sid,
+                        ctx=ctx, fut=fut,
+                        horizon=prediction_length,
+                        series_code=series_index[sid],
+                        feature_cols=feature_cols,
+                        quantile_models=quantile_models,
+                        calibration=calibration,
                     )
-                else:
-                    series_rows = self._predict_series(sid, ctx, fut, prediction_length)
-            except Exception:
-                logger.exception(
-                    "LightGBM failed for series %s, falling back to naive seasonal.", sid
                 )
-                series_rows = _naive_seasonal(sid, ctx, fut, prediction_length)
-            out_rows.extend(series_rows)
+            except Exception:
+                logger.exception("LightGBM inference failed for series %s, naive fallback.", sid)
+                out_rows.extend(_naive_rows(sid, ctx, fut, prediction_length))
+
+        for sid in unknown_series:
+            ctx = context_df[context_df["series_id"] == sid]
+            fut = future_df[future_df["series_id"] == sid]
+            if ctx.empty or fut.empty:
+                continue
+            out_rows.extend(_naive_rows(sid, ctx, fut, prediction_length))
 
         if not out_rows:
             return pd.DataFrame(columns=["series_id", "date", "0.1", "0.5", "0.9"])
         return pd.DataFrame(out_rows)
 
-    # ── Helpers ───────────────────────────────────────────────────────────
-
-    def _cached_models_for(self, sid: str) -> dict[float, Any] | None:
-        if self._bundle is None:
-            return None
-        return self._bundle.get("series_models", {}).get(sid)
-
-    def _train_single_series(
-        self, ctx_df: pd.DataFrame
-    ) -> tuple[dict[float, Any], list[str]]:
-        """Train three quantile models on context only (no future rows needed)."""
-        import lightgbm as lgb
-
-        ctx = ctx_df.copy()
-        ctx["date"] = pd.to_datetime(ctx["date"])
-        ctx = ctx.sort_values("date").reset_index(drop=True)
-
-        feats = build_features(ctx, target_col="units_sold")
-        feature_cols = feature_columns_for_frame(feats)
-
-        train = feats.dropna(subset=ENGINEERED_FEATURE_COLUMNS)
-        if len(train) < MIN_TRAIN_ROWS:
-            raise ForecastError(
-                f"only {len(train)} usable training rows (need {MIN_TRAIN_ROWS})"
-            )
-
-        X_train = train[feature_cols].astype(float).fillna(0.0)
-        y_train = train["units_sold"].astype(float)
-
-        models: dict[float, Any] = {}
-        for q in QUANTILES:
-            m = lgb.LGBMRegressor(**_lgbm_params(q))
-            m.fit(X_train, y_train)
-            models[q] = m
-
-        return models, feature_cols
-
-    def _predict_series(
+    def _predict_known_series(
         self,
+        *,
         sid: str,
-        ctx_df: pd.DataFrame,
-        fut_df: pd.DataFrame,
+        ctx: pd.DataFrame,
+        fut: pd.DataFrame,
         horizon: int,
+        series_code: int,
+        feature_cols: list[str],
+        quantile_models: dict[float, Any],
+        calibration: CalibrationBundle | None,
     ) -> list[dict[str, Any]]:
-        """On-the-fly: train and predict in one call (original behavior)."""
-        models, _ = self._train_single_series(ctx_df)
-        return self._predict_with_models(sid, ctx_df, fut_df, horizon, models)
-
-    def _predict_with_models(
-        self,
-        sid: str,
-        ctx_df: pd.DataFrame,
-        fut_df: pd.DataFrame,
-        horizon: int,
-        models: dict[float, Any],
-    ) -> list[dict[str, Any]]:
-        """Walk-forward inference using pre-fit models."""
-        combined = _combine(ctx_df, fut_df)
+        combined = _combine(ctx, fut)
+        combined["series_code"] = series_code
         n_history = int(combined["units_sold"].notna().sum())
 
-        # The bundled feature_columns are authoritative when a bundle is loaded
-        # (so we predict on exactly the columns the model was trained on).
-        if self._bundle and self._bundle.get("feature_columns"):
-            feature_cols = list(self._bundle["feature_columns"])
-            for col in feature_cols:
-                if col not in combined.columns:
-                    combined[col] = np.nan
-        else:
-            feats_probe = build_features(combined, target_col="units_sold")
-            feature_cols = feature_columns_for_frame(feats_probe)
-
         history = combined.copy()
-        predictions: list[dict[str, Any]] = []
-        for h in range(min(horizon, len(fut_df))):
-            feats_now = build_features(history, target_col="units_sold")
+        raw_per_q: dict[float, list[float]] = {q: [] for q in QUANTILES}
+        dates: list[Any] = []
+        for h in range(min(horizon, len(fut))):
+            feats = build_features(history, target_col="units_sold")
+            feats["series_code"] = series_code
             idx = n_history + h
-            row = feats_now.iloc[idx]
-            X = row[feature_cols].astype(float).fillna(0.0).values.reshape(1, -1)
-            preds = {q: max(0.0, float(models[q].predict(X)[0])) for q in QUANTILES}
-            # Enforce monotonic ordering (LightGBM quantiles can cross).
-            lo = min(preds[0.1], preds[0.5], preds[0.9])
-            hi = max(preds[0.1], preds[0.5], preds[0.9])
-            med = preds[0.5]
-            if not (lo <= med <= hi):
-                med = float(np.median([preds[0.1], preds[0.5], preds[0.9]]))
+            row = feats.iloc[idx]
+            for col in feature_cols:
+                if col not in feats.columns:
+                    feats[col] = np.nan
+            X = feats.loc[[idx], feature_cols].astype(float).fillna(0.0).values
+            preds = {q: max(0.0, float(quantile_models[q].predict(X)[0])) for q in QUANTILES}
+            for q in QUANTILES:
+                raw_per_q[q].append(preds[q])
+            dates.append(row["date"])
+            history.loc[idx, "units_sold"] = preds[0.5]
 
-            predictions.append(
-                {
-                    "series_id": sid,
-                    "date": row["date"],
-                    "0.1": lo,
-                    "0.5": med,
-                    "0.9": hi,
-                }
-            )
-            history.loc[idx, "units_sold"] = med
-
-        return predictions
-
-
-# ── Bundle (de)serialization helpers ──────────────────────────────────────
+        calibrated = apply_quantile_calibration(calibration, raw=raw_per_q)
+        return [
+            {
+                "series_id": sid,
+                "date": dates[i],
+                "0.1": max(0.0, calibrated[0.1][i]),
+                "0.5": max(0.0, calibrated[0.5][i]),
+                "0.9": max(0.0, calibrated[0.9][i]),
+            }
+            for i in range(len(dates))
+        ]
 
 
 def serialize_bundle(bundle: dict) -> bytes:
-    """Pickle the bundle, then prepend an HMAC-SHA256 of the pickle bytes.
-
-    The HMAC key is derived from ``settings.secret_key`` (see
-    ``_bundle_hmac_key``); since only the API/worker processes know that
-    key, an attacker with write access to the bucket can't produce a
-    bundle that ``deserialize_bundle`` will accept. This closes the
-    pickle-deserialization-from-untrusted-source RCE vector at the cost
-    of an extra 32 bytes per bundle.
-    """
-    import hmac
     import joblib
 
     buf = io.BytesIO()
@@ -314,20 +274,10 @@ def serialize_bundle(bundle: dict) -> bytes:
 
 
 def deserialize_bundle(data: bytes) -> dict:
-    """Verify the HMAC prefix, then unpickle. Raises ``ValueError`` on any mismatch.
-
-    Bundles without a valid HMAC are *never* fed to ``joblib.load`` —
-    pickle is a code-execution format and trusting untrusted bytes is the
-    classic recipe for RCE. Old bundles (pre-HMAC) will fail here; the
-    engine factory treats that as "no persisted model" and falls back to
-    on-the-fly training, which is the safe degradation.
-    """
-    import hmac
     import joblib
 
     if len(data) < _HMAC_DIGEST_LEN:
         raise ValueError("Bundle is too small to contain an HMAC prefix.")
-
     received_mac = data[:_HMAC_DIGEST_LEN]
     payload = data[_HMAC_DIGEST_LEN:]
     expected_mac = hmac.new(_bundle_hmac_key(), payload, hashlib.sha256).digest()
@@ -336,18 +286,13 @@ def deserialize_bundle(data: bytes) -> dict:
             "Bundle HMAC verification failed — refusing to deserialize "
             "potentially-untrusted bytes."
         )
-
-    buf = io.BytesIO(payload)
-    return joblib.load(buf)
+    return joblib.load(io.BytesIO(payload))
 
 
-_HMAC_DIGEST_LEN = 32  # SHA-256
+_HMAC_DIGEST_LEN = 32
 
 
 def _bundle_hmac_key() -> bytes:
-    # Derive a domain-separated key from the application secret. The
-    # ``model-bundle:`` prefix prevents cross-protocol reuse if the same
-    # secret is ever used to sign other payloads.
     from app.config import get_settings
 
     return hashlib.sha256(
@@ -365,46 +310,93 @@ def _bundle_is_compatible(bundle: dict | None) -> bool:
             sv, BUNDLE_SCHEMA_VERSION,
         )
         return False
-    return "series_models" in bundle and isinstance(bundle["series_models"], dict)
-
-
-# ── Internal utilities ────────────────────────────────────────────────────
-
-
-def _lgbm_params(quantile: float) -> dict[str, Any]:
-    return dict(
-        objective="quantile",
-        alpha=quantile,
-        n_estimators=400,
-        learning_rate=0.05,
-        num_leaves=15,
-        min_data_in_leaf=5,
-        feature_fraction=0.9,
-        bagging_fraction=0.9,
-        bagging_freq=1,
-        verbose=-1,
-    )
+    required = {"quantile_models", "series_index", "feature_columns"}
+    return required.issubset(bundle.keys())
 
 
 def _ensure_lightgbm_installed() -> None:
     try:
         import lightgbm as lgb  # noqa: F401
-    except ImportError as e:  # pragma: no cover - hard dep at runtime
-        raise ForecastError(
-            "lightgbm is not installed. Install with: pip install lightgbm"
-        ) from e
+    except ImportError as e:
+        raise ForecastError("lightgbm is not installed. pip install lightgbm") from e
 
 
 def _iso(d: date | datetime | None) -> str | None:
     return d.isoformat() if d is not None else None
 
 
+def _lgbm_params(quantile: float) -> dict[str, Any]:
+    return dict(
+        objective="quantile",
+        alpha=quantile,
+        n_estimators=2000,
+        learning_rate=0.03,
+        num_leaves=31,
+        min_data_in_leaf=20,
+        feature_fraction=0.8,
+        bagging_fraction=0.8,
+        bagging_freq=5,
+        verbose=-1,
+    )
+
+
+def _build_series_index(series_ids: pd.Series) -> dict[str, int]:
+    return {sid: i for i, sid in enumerate(sorted(series_ids.unique()))}
+
+
+def _prep_training_frame(df: pd.DataFrame) -> pd.DataFrame:
+    out_parts: list[pd.DataFrame] = []
+    for sid, group in df.groupby("series_id", sort=False):
+        g = group.copy()
+        g["date"] = pd.to_datetime(g["date"])
+        g = g.sort_values("date").reset_index(drop=True)
+        feats = build_features(g, target_col="units_sold")
+        feats["series_id"] = sid
+        feats = feats.dropna(subset=ENGINEERED_FEATURE_COLUMNS)
+        out_parts.append(feats)
+    if not out_parts:
+        return pd.DataFrame()
+    return pd.concat(out_parts, ignore_index=True)
+
+
+def _exponential_recency_weights(dates: pd.Series) -> np.ndarray:
+    most_recent = pd.to_datetime(dates).max()
+    age_days = (most_recent - pd.to_datetime(dates)).dt.days.astype(float).values
+    return np.power(0.5, age_days / SAMPLE_WEIGHT_HALFLIFE_DAYS)
+
+
+def _seasonal_naive_val_wape(prepped: pd.DataFrame, split_date: pd.Timestamp) -> float | None:
+    from app.modules.forecasting.engine.metrics import compute_wape
+
+    val = prepped[prepped["date"] > split_date]
+    ctx = prepped[prepped["date"] <= split_date]
+    if val.empty or ctx.empty:
+        return None
+
+    naive = SeasonalNaiveEngine()
+    ctx_in = ctx[["series_id", "date", "units_sold"]].copy()
+    fut_in = val[["series_id", "date"]].copy()
+    preds = naive.predict(ctx_in, fut_in, prediction_length=len(val))
+    if preds.empty:
+        return None
+
+    merged = val.merge(
+        preds.rename(columns={"0.5": "naive_pred"})[["series_id", "date", "naive_pred"]],
+        on=["series_id", "date"],
+        how="inner",
+    )
+    if merged.empty:
+        return None
+    return compute_wape(
+        merged["units_sold"].tolist(),
+        merged["naive_pred"].tolist(),
+    )
+
+
 def _combine(ctx_df: pd.DataFrame, fut_df: pd.DataFrame) -> pd.DataFrame:
-    """Vertically stack ctx + fut, aligning covariate columns; fut.units_sold=NaN."""
     ctx = ctx_df.copy()
     fut = fut_df.copy()
     fut["units_sold"] = np.nan
-
     all_cols = list(dict.fromkeys([*ctx.columns.tolist(), *fut.columns.tolist()]))
     for col in all_cols:
         if col not in ctx.columns:
@@ -413,41 +405,18 @@ def _combine(ctx_df: pd.DataFrame, fut_df: pd.DataFrame) -> pd.DataFrame:
             fut[col] = np.nan
     ctx = ctx[all_cols]
     fut = fut[all_cols]
-
     combined = pd.concat([ctx, fut], ignore_index=True)
     combined["date"] = pd.to_datetime(combined["date"])
-    combined = combined.sort_values("date").reset_index(drop=True)
-    return combined
+    return combined.sort_values("date").reset_index(drop=True)
 
 
-def _naive_seasonal(
-    sid: str,
-    ctx_df: pd.DataFrame,
-    fut_df: pd.DataFrame,
-    horizon: int,
+def _naive_rows(
+    sid: str, ctx_df: pd.DataFrame, fut_df: pd.DataFrame, horizon: int
 ) -> list[dict[str, Any]]:
-    """
-    Fallback: for each future date, predict the mean of the last 4 same-day-of-week
-    observations. Used when LightGBM can't train (e.g. <30 usable rows).
-    """
-    ctx = ctx_df[["date", "units_sold"]].copy()
-    ctx["date"] = pd.to_datetime(ctx["date"])
-    ctx = ctx.sort_values("date")
-
-    overall_mean = float(ctx["units_sold"].mean()) if not ctx.empty else 0.0
-
-    rows: list[dict[str, Any]] = []
-    for _, fut_row in fut_df.sort_values("date").head(horizon).iterrows():
-        d = pd.to_datetime(fut_row["date"])
-        same_dow = ctx[ctx["date"].dt.dayofweek == d.dayofweek].tail(4)
-        med = float(same_dow["units_sold"].mean()) if not same_dow.empty else overall_mean
-        rows.append(
-            {
-                "series_id": sid,
-                "date": d,
-                "0.1": max(0.0, med * 0.7),
-                "0.5": med,
-                "0.9": med * 1.3,
-            }
-        )
-    return rows
+    naive = SeasonalNaiveEngine()
+    ctx_in = ctx_df[["series_id", "date", "units_sold"]].copy()
+    fut_in = fut_df[["series_id", "date"]].copy()
+    df = naive.predict(ctx_in, fut_in, prediction_length=horizon)
+    if df.empty:
+        return []
+    return df.to_dict("records")
