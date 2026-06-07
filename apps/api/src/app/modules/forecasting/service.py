@@ -26,7 +26,7 @@ class ForecastService:
         from app.modules.forecasting.engine_selector import pick_engine_for
 
         engine_name, _source = pick_engine_for(business_id, payload.horizon_days, self.db)
-        engine = get_forecast_engine(name=engine_name)
+        engine = get_forecast_engine()
         start_date = payload.forecast_start_date or date.today()
         end_date = start_date + timedelta(days=payload.horizon_days - 1)
 
@@ -100,7 +100,7 @@ class BacktestService:
             engine_name = engine_override
         else:
             engine_name, _source = pick_engine_for(business_id, payload.holdout_days, self.db)
-        engine = get_forecast_engine(name=engine_name)
+        engine = get_forecast_engine()
         job = BacktestJob(
             business_id=business_id,
             status="queued",

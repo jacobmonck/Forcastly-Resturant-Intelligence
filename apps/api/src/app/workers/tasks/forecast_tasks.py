@@ -93,7 +93,7 @@ def _execute_forecast(db: Session, job: ForecastJob) -> None:
     # Fall back to the global default for legacy jobs created before that field existed.
     # Passing business_id + db lets engines (currently LightGBM) load a persisted
     # per-business bundle from the model registry instead of training from scratch.
-    engine = get_forecast_engine(name=job.engine, business_id=job.business_id, db=db)
+    engine = get_forecast_engine(business_id=job.business_id, db=db)
 
     sales_repo = SalesObservationRepository(db)
     cov_repo = CovariateRepository(db)
@@ -242,7 +242,7 @@ def _execute_backtest(db: Session, job: BacktestJob) -> None:
     # overlaps the holdout window were used, WAPE would be wildly optimistic
     # (target leakage), which would in turn corrupt the engine evaluator's
     # champion/challenger comparison.
-    engine = get_forecast_engine(name=job.engine)
+    engine = get_forecast_engine()
 
     sales_repo = SalesObservationRepository(db)
     cov_repo = CovariateRepository(db)
