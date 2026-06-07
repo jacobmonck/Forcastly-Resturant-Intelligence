@@ -2,8 +2,6 @@ from __future__ import annotations
 
 import uuid
 from datetime import date, datetime
-from typing import Literal
-
 from pydantic import BaseModel, Field, field_validator
 
 
@@ -139,48 +137,10 @@ class BacktestJobOut(BaseModel):
     holdout_days: int
     engine: str | None
     model_id: str
-    is_evaluation: bool
     error_message: str | None
     queued_at: datetime
     started_at: datetime | None
     completed_at: datetime | None
-
-
-class ForecastEngineChoiceOut(BaseModel):
-    """One row of the engine leaderboard — the active choice for a horizon bucket."""
-
-    model_config = {"from_attributes": True}
-
-    id: uuid.UUID
-    business_id: uuid.UUID
-    horizon_bucket: str
-    chosen_engine: str
-    source: str
-    last_evaluated_at: datetime
-    metrics_json: dict | None
-
-
-class EngineChoiceIn(BaseModel):
-    """POST body for manually pinning an engine to a horizon bucket."""
-
-    horizon_bucket: Literal["short", "medium", "long"]
-    chosen_engine: str = Field(..., min_length=1, max_length=50)
-
-    @field_validator("chosen_engine")
-    @classmethod
-    def valid_engine(cls, v: str) -> str:
-        valid = {"chronos", "lightgbm", "seasonal_naive"}
-        if v not in valid:
-            raise ValueError(f"Must be one of: {', '.join(sorted(valid))}")
-        return v
-
-
-class EngineEvaluationTriggerOut(BaseModel):
-    """Returned by POST /forecast-engine/evaluate — the evaluation runs async."""
-
-    business_id: uuid.UUID
-    status: str = "queued"
-    message: str
 
 
 class TrainedModelOut(BaseModel):

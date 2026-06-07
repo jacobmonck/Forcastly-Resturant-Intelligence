@@ -18,8 +18,6 @@ from app.modules.forecasting.schemas import (
     CovariateBulkUpsertRequest,
     CovariateBulkUpsertResponse,
     CovariateOut,
-    EngineChoiceIn,
-    ForecastEngineChoiceOut,
     ForecastJobCreate,
     ForecastJobOut,
     ForecastResultOut,
@@ -384,73 +382,28 @@ def get_backtest_metrics(
 
 @router.post(
     "/businesses/{business_id}/forecast-engine/choice",
-    response_model=ForecastEngineChoiceOut,
 )
 def set_engine_choice(
     business_id: uuid.UUID,
-    payload: EngineChoiceIn,
     db: Session = Depends(get_db),
-) -> ForecastEngineChoiceOut:
-    """Manually pin an engine for a horizon bucket.
+) -> None:
+    """Removed — engine-choice table dropped. Task 15 will delete this route."""
+    from fastapi import HTTPException
 
-    Writes `source='manual'` so rolling-backtest updates don't overwrite the
-    choice until the user explicitly re-evaluates or pins a different engine.
-    """
-    from sqlalchemy import select
-
-    from app.modules.businesses.service import BusinessService
-    from app.modules.forecasting.models import ForecastEngineChoice
-    from app.shared.timestamps import utcnow
-
-    BusinessService(db).get(business_id)
-
-    row = db.scalars(
-        select(ForecastEngineChoice)
-        .where(ForecastEngineChoice.business_id == business_id)
-        .where(ForecastEngineChoice.horizon_bucket == payload.horizon_bucket)
-    ).first()
-
-    if row is None:
-        row = ForecastEngineChoice(
-            id=uuid.uuid4(),
-            business_id=business_id,
-            horizon_bucket=payload.horizon_bucket,
-            chosen_engine=payload.chosen_engine,
-            source="manual",
-            last_evaluated_at=utcnow(),
-        )
-        db.add(row)
-    else:
-        row.chosen_engine = payload.chosen_engine
-        row.source = "manual"
-        row.last_evaluated_at = utcnow()
-
-    db.commit()
-    db.refresh(row)
-    return ForecastEngineChoiceOut.model_validate(row)
+    raise HTTPException(status_code=404, detail="Engine choice management removed.")
 
 
 @router.get(
     "/businesses/{business_id}/forecast-engine/leaderboard",
-    response_model=list[ForecastEngineChoiceOut],
 )
 def get_engine_leaderboard(
     business_id: uuid.UUID,
     db: Session = Depends(get_db),
-) -> list[ForecastEngineChoiceOut]:
-    """Current champion engine per horizon bucket, plus metrics for all candidates."""
-    from sqlalchemy import select
+) -> None:
+    """Removed — engine-choice table dropped. Task 15 will delete this route."""
+    from fastapi import HTTPException
 
-    from app.modules.businesses.service import BusinessService
-    from app.modules.forecasting.models import ForecastEngineChoice
-
-    BusinessService(db).get(business_id)  # 404 if missing
-    rows = db.scalars(
-        select(ForecastEngineChoice)
-        .where(ForecastEngineChoice.business_id == business_id)
-        .order_by(ForecastEngineChoice.horizon_bucket.asc())
-    ).all()
-    return [ForecastEngineChoiceOut.model_validate(r) for r in rows]
+    raise HTTPException(status_code=404, detail="Engine leaderboard removed.")
 
 
 # ── Per-business trained-model registry ───────────────────────────────────

@@ -128,11 +128,6 @@ class BacktestJob(Base):
     location_ids: Mapped[list | None] = mapped_column(FlexibleJSON, nullable=True)
     item_ids: Mapped[list | None] = mapped_column(FlexibleJSON, nullable=True)
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
-    # True when this backtest was created automatically by the engine evaluator;
-    # the user-facing list endpoint filters these out by default.
-    is_evaluation: Mapped[bool] = mapped_column(
-        Boolean, default=False, nullable=False, server_default="false"
-    )
     queued_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False
     )
@@ -240,39 +235,9 @@ class TrainedModel(Base):
     # Denormalized for fast drift comparisons; mirrors the "overall" key inside metrics_json.
     baseline_wape: Mapped[float | None] = mapped_column(Float, nullable=True)
     metrics_json: Mapped[dict | None] = mapped_column(FlexibleJSON, nullable=True)
+    bundle_schema_version: Mapped[int] = mapped_column(
+        Integer, default=1, server_default="1", nullable=False
+    )
     is_active: Mapped[bool] = mapped_column(
         Boolean, default=True, nullable=False, server_default="true", index=True
     )
-
-
-class ForecastEngineChoice(Base):
-    """
-    The winning engine for a (business, horizon_bucket) pair, written by the
-    rolling backtest evaluator. Falls back to a vertical-based default when
-    no row exists for a business yet.
-    """
-
-    __tablename__ = "forecast_engine_choices"
-    __table_args__ = (
-        UniqueConstraint(
-            "business_id", "horizon_bucket", name="uq_engine_choice_biz_bucket"
-        ),
-    )
-
-    id: Mapped[uuid.UUID] = mapped_column(FlexibleUUID(), primary_key=True, default=uuid.uuid4)
-    business_id: Mapped[uuid.UUID] = mapped_column(
-        FlexibleUUID(),
-        ForeignKey("businesses.id", ondelete="CASCADE"),
-        nullable=False,
-        index=True,
-    )
-    # "short" (<= 7d), "medium" (8-14d), "long" (15-30d).
-    horizon_bucket: Mapped[str] = mapped_column(String(20), nullable=False)
-    chosen_engine: Mapped[str] = mapped_column(String(50), nullable=False)
-    # "rolling_backtest" | "cold_start" | "manual"
-    source: Mapped[str] = mapped_column(String(30), nullable=False)
-    last_evaluated_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=utcnow, nullable=False
-    )
-    # {engine_name: {mae, rmse, wape, mean_error, n_observations}}
-    metrics_json: Mapped[dict | None] = mapped_column(FlexibleJSON, nullable=True)
